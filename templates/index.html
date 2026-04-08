@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Downloader Master</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root { --primary: #e50914; --bg: #141414; --card: #242424; --text: #ffffff; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .container { background: var(--card); padding: 30px; border-radius: 12px; width: 100%; max-width: 450px; box-shadow: 0 15px 35px rgba(0,0,0,0.8); text-align: center; }
+        h1 { color: var(--primary); margin-bottom: 20px; font-weight: 600; }
+        input, select, button { width: 100%; padding: 12px; margin-bottom: 15px; border-radius: 8px; border: none; background: #1a1a1a; color: #fff; box-sizing: border-box; }
+        button { background: var(--primary); font-weight: bold; cursor: pointer; transition: transform 0.2s; }
+        button:hover { transform: scale(1.02); background: #b20710; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        
+        #preview { display: none; margin: 20px 0; border-radius: 10px; overflow: hidden; background: #000; border: 1px solid #444; }
+        #thumb { width: 100%; height: auto; display: block; }
+        #videoTitle { padding: 12px; font-size: 13px; color: #ccc; background: #1a1a1a; }
+
+        .progress-area { display: none; margin-top: 20px; text-align: left; background: #1a1a1a; padding: 20px; border-radius: 10px; }
+        .bar-container { background: #333; height: 10px; border-radius: 5px; overflow: hidden; margin: 12px 0; }
+        .bar-fill { background: var(--primary); height: 100%; width: 0%; transition: width 0.4s ease; box-shadow: 0 0 10px var(--primary); }
+        .stats { display: flex; justify-content: space-between; font-size: 11px; color: #888; font-family: monospace; }
+        
+        .check-group { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; font-size: 14px; cursor: pointer; }
+        .check-group input { width: auto; margin: 0; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎬 Downloader Pro</h1>
+    
+    <input type="text" id="url" placeholder="Cole o link do YouTube aqui...">
+    
+    <div id="preview">
+        <img id="thumb" src="" alt="Thumbnail">
+        <div id="videoTitle"></div>
+    </div>
+
+    <select id="quality">
+        <option value="2160">4K Ultra HD (2160p)</option>
+        <option value="1440">2K QHD (1440p)</option>
+        <option value="1080" selected>Full HD (1080p)</option>
+        <option value="720">HD (720p)</option>
+        <option value="480">SD (480p)</option>
+        <option value="360">Baixa (360p)</option>
+        <option value="mp3">MP3 Áudio</option>
+    </select>
+
+    <label class="check-group">
+        <input type="checkbox" id="playlist">
+        <span>Baixar Playlist Inteira</span>
+    </label>
+
+    <button id="mainBtn">🔍 Analisar Link</button>
+
+    <div class="progress-area" id="progArea">
+        <div id="statusLabel" style="font-size: 12px; margin-bottom: 5px; color: #eee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Aguardando...</div>
+        <div class="bar-container"><div class="bar-fill" id="barFill"></div></div>
+        <div class="stats">
+            <span id="percentLabel">0%</span>
+            <span id="speedLabel">🚀 -- MiB/s</span>
+            <span id="etaLabel">⏳ --:--</span>
+        </div>
+    </div>
+</div>
+
+<script>
+    const urlInput = document.getElementById('url');
+    const mainBtn = document.getElementById('mainBtn');
+    const thumbImg = document.getElementById('thumb');
+    const previewArea = document.getElementById('preview');
+
+    mainBtn.onclick = async () => {
+        const url = urlInput.value.trim();
+        if(!url) return alert("Insira um link válido!");
+
+        if(mainBtn.innerText.includes("Analisar")) {
+            mainBtn.disabled = true;
+            mainBtn.innerText = "⌛ Analisando...";
+            
+            try {
+                const formData = new FormData();
+                formData.append('url', url);
+                const res = await fetch('/info', { method: 'POST', body: formData });
+                const data = await res.json();
+                
+                if(data.thumbnail) {
+                    // Força atualização da imagem com cache buster
+                    thumbImg.src = data.thumbnail + "?t=" + new Date().getTime();
+                    document.getElementById('videoTitle').innerText = data.title;
+                    previewArea.style.display = "block";
+                    document.getElementById('playlist').checked = data.is_playlist;
+                    mainBtn.innerText = "⬇️ Iniciar Download";
+                }
+                mainBtn.disabled = false;
+            } catch (e) {
+                alert("Erro ao ler informações do vídeo.");
+                mainBtn.innerText = "🔍 Analisar Link";
+                mainBtn.disabled = false;
+            }
+        } else {
+            executeDownload();
+        }
+    };
+
+    async function executeDownload() {
+        mainBtn.disabled = true;
+        document.getElementById('progArea').style.display = "block";
+
+        const formData = new URLSearchParams();
+        formData.append('url', urlInput.value);
+        formData.append('quality', document.getElementById('quality').value);
+        if(document.getElementById('playlist').checked) formData.append('playlist', 'on');
+
+        const res = await fetch('/start_download', { method: 'POST', body: formData });
+        const { download_id } = await res.json();
+
+        const tracker = setInterval(async () => {
+            const r = await fetch(`/progress/${download_id}`);
+            const data = await r.json();
+
+            if(data.status === 'downloading') {
+                document.getElementById('barFill').style.width = data.percent + "%";
+                document.getElementById('percentLabel').innerText = data.percent + "%";
+                document.getElementById('statusLabel').innerText = `Baixando ${data.current_item}/${data.total_items}: ${data.title}`;
+                document.getElementById('speedLabel').innerText = "🚀 " + data.speed;
+                document.getElementById('etaLabel').innerText = "⏳ " + data.eta;
+            } else if(data.status === 'finished') {
+                clearInterval(tracker);
+                document.getElementById('statusLabel').innerText = "✅ Download concluído!";
+                document.getElementById('barFill').style.width = "100%";
+                mainBtn.innerText = "🔄 Novo Download";
+                mainBtn.disabled = false;
+                mainBtn.onclick = () => location.reload();
+                
+                // Se não for playlist, tenta baixar o arquivo automaticamente
+                if(!document.getElementById('playlist').checked) {
+                    window.location.href = `/get_file/${download_id}`;
+                }
+            }
+        }, 1000);
+    }
+</script>
+</body>
+</html>
